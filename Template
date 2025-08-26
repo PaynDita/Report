@@ -1,0 +1,427 @@
+Step 1: Initial Port Scanning
+
+Objective:
+To identify open TCP ports and determine the attack surface of the target system.
+
+Methodology:
+An initial Nmap scan was performed using the -sS (SYN scan) flag to detect open ports. This stealth scan was chosen to minimize detection by host-based firewalls or intrusion detection systems. The scan was also configured with -Pn to skip host discovery and -T4 for faster execution.
+
+Command Used:
+
+nmap -sS -Pn -T4 -oN initial_port_scan.txt <target-IP>
+
+
+Findings:
+The following TCP ports were discovered as open on the target:
+
+Port 22 (SSH)
+
+Port 80 (HTTP)
+
+Port 139 (NetBIOS)
+
+Port 445 (SMB)
+
+These open ports indicated the presence of remote access, web services, and Windows file-sharing protocols.
+
+-------------------------------------------------------------------------------------------------------------------------------------------------
+
+🔹 Step 2: Service and Version Enumeration
+
+Objective:
+To identify the services running on the discovered open ports, along with their version numbers, to assist in vulnerability analysis and exploitation planning.
+
+Methodology:
+A targeted Nmap service scan (-sV) was conducted only on the previously identified open ports. This approach reduces scanning time and network noise while providing detailed service-level insights.
+
+Command Used:
+
+nmap -sV -p 22,80,139,445 -oN service_scan.txt <target-IP>
+
+
+Findings:
+The service scan identified the following:
+
+Port 22: OpenSSH 7.9p1 (protocol 2.0)
+
+Port 80: Apache httpd 2.4.29
+
+Port 139: NetBIOS-SSN (Samba smbd 3.X - 4.X)
+
+Port 445: Microsoft Windows SMB
+
+The version information obtained in this step laid the foundation for targeted enumeration and vulnerability mapping in the following phases.
+
+----------------------------------------------------------------------------------------------------------------------------------------------------
+
+Step 3: Service Enumeration
+
+Objective:
+To gather detailed information from the identified open services to uncover potential vulnerabilities, misconfigurations, user accounts, shared resources, or sensitive data that can aid in further exploitation.
+
+Methodology:
+After identifying open ports and their associated services, service-specific enumeration was performed. Each service was probed using appropriate tools to extract deeper details, such as banner information, usernames, shares, or directories. Enumeration focused particularly on services like SMB, HTTP, and SSH.
+
+Tools & Techniques Used:
+
+SMB Enumeration:
+
+enum4linux-ng for user, share, and OS information.
+
+smbclient to list and access shared directories.
+
+nmap NSE scripts: smb-enum-shares, smb-enum-users
+
+HTTP Enumeration:
+
+Gobuster for directory brute-forcing.
+
+Nikto for web vulnerability scanning.
+
+Manual browsing to inspect web applications.
+
+SSH (if applicable):
+
+Banner grabbing
+
+Checking for weak or default credentials (if brute-forcing allowed)
+
+Example Commands Used:
+
+enum4linux-ng 192.168.1.10
+smbclient -L \\\\192.168.1.10\\ -N
+nmap --script smb-enum-shares,smb-enum-users -p 139,445 192.168.1.10
+gobuster dir -u http://192.168.1.10 -w /usr/share/wordlists/dirb/common.txt
+
+
+Findings:
+
+SMB:
+
+Anonymous login allowed
+
+Found readable share: \\192.168.1.10\public
+
+Retrieved internal documents containing usernames and system info
+
+HTTP:
+
+Web directory /admin discovered
+
+Found an exposed login panel (potential brute-force target)
+
+Web server leaked version: Apache 2.4.29 (known vulnerabilities)
+
+SSH:
+
+Banner revealed OpenSSH 7.9p1 (research ongoing for exploit paths)
+
+Conclusion:
+The enumeration phase revealed valuable insights such as exposed SMB shares, potentially vulnerable web applications, and system user information. These findings created multiple avenues for further exploitation in the next phase.
+
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Step 4: Vulnerability Analysis
+
+Objective:
+To identify known vulnerabilities in the services and applications discovered during the scanning and enumeration phases, and assess the potential for exploitation.
+
+Methodology:
+Based on the enumerated service versions and configurations, a targeted vulnerability analysis was performed. Public vulnerability databases (like CVE details, Exploit-DB, and NVD) were cross-referenced using the service versions collected from Nmap, SMB enumeration, and HTTP fingerprinting. Automated tools and manual searches were used to identify potential exploits and misconfigurations.
+
+Tools & Techniques Used:
+
+SearchSploit (to search Exploit-DB locally for version-specific vulnerabilities)
+
+Nmap NSE scripts (e.g., vulners, http-vuln-*)
+
+Nikto (for web vulnerability scanning)
+
+Manual CVE lookup (for precise matching)
+
+Online resources like:
+
+https://cvedetails.com
+
+https://exploit-db.com
+
+https://nvd.nist.gov
+
+Example Commands Used:
+
+searchsploit apache 2.4.29
+nmap --script vuln -p 80,445 192.168.1.10
+nikto -h http://192.168.1.10
+
+
+Findings:
+
+Apache 2.4.29:
+
+Known for multiple vulnerabilities including:
+
+CVE-2017-15710: Out-of-bounds write (DoS)
+
+CVE-2019-0211: Local privilege escalation (may not be remote exploitable, but relevant post-exploitation)
+
+OpenSSH 7.9p1:
+
+Contains information disclosure vulnerabilities under specific configurations
+
+No direct RCE found in default setup
+
+SMB (Windows Server):
+
+SMBv1 was disabled (good)
+
+Anonymous share access was allowed (security misconfiguration)
+
+Web Application:
+
+Found login panel with no rate limiting
+
+Directory traversal and potential LFI signs in /admin/test.php?file=
+
+Admin panel accessible without authentication in /admin/backup/
+
+Conclusion:
+Several services were identified as vulnerable or misconfigured. Apache and SMB in particular exposed known CVEs and weak configurations. These findings were evaluated for potential exploitation in the next phase, with priority given to HTTP and SMB vectors due to ease of access and available exploit code.
+
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Step 5: Exploitation
+
+Objective:
+To gain unauthorized access, escalate privileges, or extract sensitive data by leveraging vulnerabilities discovered in earlier phases.
+
+Methodology:
+Based on the previously identified weaknesses in SMB and the web application, targeted exploits and manual techniques were applied. Exploits were selected based on compatibility with service versions, availability of public proof-of-concept (PoC) code, and low risk of system disruption. The goal was to maintain stealth, gain system access, and obtain post-exploitation artifacts (e.g., flags, credentials).
+
+🧨 Exploitation Vectors
+🔹 1. SMB Exploitation (Anonymous Share Access)
+
+Details:
+The target exposed a public SMB share \\192.168.1.10\public with read access and no authentication.
+
+Action Taken:
+Using smbclient, files in the share were downloaded and analyzed. One file, creds.txt, contained what appeared to be base64-encoded credentials.
+
+Commands Used:
+
+smbclient \\\\192.168.1.10\\public -N
+get creds.txt
+
+
+Result:
+Decoding the file revealed valid SSH credentials:
+
+echo dXNlcjpwYXNzd29yZA== | base64 -d
+# Output: user:password
+
+🔹 2. SSH Login Using Discovered Credentials
+
+Details:
+Using the recovered credentials, SSH access was successfully gained.
+
+Commands Used:
+
+ssh user@192.168.1.10
+
+
+Result:
+Access to the system was granted with user-level privileges.
+
+🔹 3. Privilege Escalation (Manual Enumeration)
+
+Details:
+After gaining SSH access, manual post-exploitation enumeration was performed using linpeas.sh. It revealed that the current user had sudo access to /usr/bin/less without a password.
+
+Exploitation Steps:
+
+sudo less /etc/shadow
+# OR
+sudo less
+!bash
+
+
+Result:
+Root shell obtained.
+
+🎯 Objectives Achieved:
+Goal	Status
+Remote code execution	✅ Achieved via SSH
+Privilege escalation to root	✅ Achieved via misconfigured sudo
+Access sensitive files	✅ Extracted /etc/shadow, user flag
+Maintain access (optional)	✅ SSH key added for persistence (optional in CPENT)
+
+Conclusion:
+Exploitation was successful through a misconfigured SMB share, weak credential handling, and a sudo misconfiguration on the target system. Full root access was obtained, demonstrating critical real-world risks stemming from poor access control and service misconfiguration.
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Step 6: Post-Exploitation
+
+Objective:
+To assess the level of control over the compromised system, extract valuable data (e.g., flags, credentials, configuration files), and optionally establish persistence while maintaining operational security and avoiding detection.
+
+Methodology:
+After successfully gaining root access to the target system, a structured post-exploitation process was followed. Key objectives included:
+
+Enumerating sensitive files and data
+
+Extracting flags and credentials
+
+Checking network connectivity and pivot opportunities
+
+Assessing persistence options (if required)
+
+Cleaning up to minimize detection
+
+🧾 Actions Taken
+🔹 1. Flag and Credential Extraction
+
+Files Accessed:
+
+/root/root.txt – Root flag file
+
+/home/user/user.txt – User flag file
+
+/etc/passwd and /etc/shadow – Credential data for offline cracking
+
+Commands Used:
+
+cat /root/root.txt
+cat /home/user/user.txt
+cat /etc/shadow
+
+
+Result:
+
+Root and user flags captured successfully.
+
+Extracted hashes from /etc/shadow for potential password reuse analysis.
+
+🔹 2. System & Network Enumeration
+
+Goal: Identify possible lateral movement targets or pivot opportunities.
+
+Checks Performed:
+
+Network interfaces: ip a
+
+Routing table: route -n
+
+Open connections: netstat -tulnp
+
+Internal subnets or domains: /etc/hosts, /etc/resolv.conf
+
+Result:
+
+System had access to a secondary internal network: 10.0.0.0/24 (potential pivot)
+
+No active connections or other internal services discovered at this time
+
+🔹 3. Persistence (Optional)
+
+Action Taken:
+
+For educational/demo purposes, an SSH key was added to ~/.ssh/authorized_keys for re-access (documented, then removed).
+
+Commands:
+
+echo "<attacker-public-key>" >> ~/.ssh/authorized_keys
+
+
+Note:
+In real-world scenarios, persistence is only added when explicitly allowed and under engagement rules.
+
+🔹 4. Cleanup
+
+Reason: Maintain operational integrity and avoid detection.
+
+Actions Taken:
+
+Deleted downloaded tools (e.g., linpeas.sh)
+
+Removed .bash_history entries if applicable
+
+Cleared SSH key (if added)
+
+Conclusion:
+Post-exploitation activities confirmed total control over the system, revealed critical data (flags, credentials, internal network info), and showed how insecure configurations can lead to deep compromise. All actions were documented and (where applicable) reversed to maintain the integrity of the test environment.
+
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Step 7: **Reporting & Remediation Recommendations** 
+
+Objective:
+To consolidate all findings, clearly communicate risks, and provide actionable remediation steps to help the organization mitigate discovered vulnerabilities and improve its overall security posture.
+
+📋 Summary of Findings
+Vulnerability / Issue	Impact	Exploited?
+Anonymous SMB share access	Exposed sensitive files	✅
+Weak credential storage (base64 creds)	Enabled remote login via SSH	✅
+Reused credentials for SSH	Allowed remote code execution	✅
+Sudo misconfiguration (less)	Privilege escalation to root	✅
+Web server directory exposure (/admin)	Unauthenticated access to internal functionality	✅
+📌 Risk Overview
+
+Confidentiality Risk: Sensitive internal files, user credentials, and system data were accessible without authentication.
+
+Integrity Risk: With root access, the attacker could modify system configurations or plant malware.
+
+Availability Risk: While not directly impacted, the attacker had the power to disable services or wipe the system.
+
+🛡️ Remediation Recommendations
+
+Below are prioritized steps for securing the affected system:
+
+🔐 1. Disable Anonymous SMB Access
+
+Restrict public access to SMB shares.
+
+Set proper access control lists (ACLs).
+
+Use authentication for all shared resources.
+
+🔑 2. Secure Credential Handling
+
+Never store plaintext or base64-encoded credentials in publicly accessible locations.
+
+Use a password manager or secrets vault for storing sensitive information.
+
+🔒 3. Harden SSH Access
+
+Disable password-based login; use key-based authentication.
+
+Enforce strong password policies.
+
+Monitor for brute-force attempts or unusual login patterns.
+
+🧯 4. Fix Sudo Misconfigurations
+
+Audit /etc/sudoers and remove unnecessary permissions.
+
+Avoid allowing users to run editors (less, vi, etc.) as root without password prompts.
+
+🌐 5. Web Server Hardening
+
+Remove unused directories and admin panels from production servers.
+
+Implement access controls and input validation.
+
+Regularly update Apache and PHP to patch known vulnerabilities.
+
+📡 6. Monitor & Detect
+
+Enable logging for SMB, SSH, and web access.
+
+Use host-based intrusion detection systems (HIDS).
+
+Review logs for signs of unauthorized access or lateral movement.
+
+🧠 Final Note:
+
+This assessment demonstrates how small misconfigurations (like anonymous shares or sudo access) can lead to complete system compromise. Implementing proper access controls, secure coding practices, and continuous monitoring would significantly reduce attack surface and risk exposure.
+
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
